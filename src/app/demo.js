@@ -5,14 +5,32 @@ import Showcase from "./showcase";
 import Image from "next/image";
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { initial, money, photos, stages } from "./data";
+import { money, photos, stages } from "./data";
+import { read, write, seed } from "./storage";
+import { available, status, round, cost } from "./business.mjs";
+import {
+  Dashboard,
+  Movements,
+  ProductFields,
+  Cash,
+  Customer,
+  identify,
+  Holds,
+  Directory,
+  Gold,
+  Settings,
+  list,
+} from "./operations";
 
-const key = "oro-lozano-demo-v1";
 const links = {
   dashboard: "Resumen",
   inventario: "Inventario",
   vendedores: "Equipo",
   ticket: "Pedidos",
+  apartados: "Apartados",
+  oro: "Valor del oro",
+  clientes: "Clientes",
+  configuracion: "Configuración",
 };
 const paths = {
   Administrador: "/admin/dashboard",
@@ -43,7 +61,10 @@ function Modal({ close, children }) {
 }
 
 export default function Demo({ route, children }) {
-  const [db, setDb] = useState(initial);
+  const [db, setDb] = useState(() => seed(null));
+  const [discount, setDiscount] = useState(0);
+  const [filters, search] = useState({});
+  const { settings: s } = db;
   const [view, show] = useState("");
   const [selected, select] = useState(null);
   const [single, setSingle] = useState(false);
@@ -53,7 +74,7 @@ export default function Demo({ route, children }) {
   useEffect(() => {
     function load() {
       try {
-        setDb(JSON.parse(localStorage.getItem(key)) || initial);
+        setDb(read());
       } catch {
         say("No se pudo leer el almacenamiento local.");
       }
@@ -63,16 +84,23 @@ export default function Demo({ route, children }) {
     window.addEventListener("storage", load);
     return () => window.removeEventListener("storage", load);
   }, []);
-  function save(change) {
-    const next = { ...db, ...change };
+  function save(change, reason) {
     try {
-      localStorage.setItem(key, JSON.stringify(next));
-    } catch {
-      say("No se guardaron los cambios. Activa el almacenamiento local.");
+      setDb(write(db, change, reason));
+      return true;
+    } catch (error) {
+      say(error.message);
       return false;
     }
-    setDb(next);
-    return true;
+  }
+  function reset() {
+    if (
+      confirm(
+        "¿Restaurar el ejemplo inicial? Se perderán las operaciones de esta demo.",
+      ) &&
+      save(seed(new Date().toISOString()), "Restauración")
+    )
+      window.location.reload();
   }
   const { products, users, orders } = db;
   const user = users.find((u) => u.id === db.current);
@@ -87,7 +115,8 @@ export default function Demo({ route, children }) {
     .filter((p) => cart[p.id])
     .map((p) => ({ ...p, qty: cart[p.id] }));
   const count = lines.reduce((n, p) => n + p.qty, 0);
-  const total = lines.reduce((n, p) => n + p.qty * p.price, 0);
+  const subtotal = round(lines.reduce((n, p) => n + p.qty * p.price, 0));
+  const total = round(subtotal * (pos ? 1 - discount / 100 : 1));
   const close = () => {
     show("");
     say("");
@@ -102,14 +131,17 @@ export default function Demo({ route, children }) {
     const qty = (cart[p.id] || 0) + delta;
     if (
       qty >= 0 &&
-      qty <= p.stock &&
+      qty <= available(products.find((i) => i.id === p.id)) &&
       save({ [cartKey]: { ...cart, [p.id]: qty } })
     )
       show("cart");
   }
   function checkout(e) {
     e.preventDefault();
-    if (!count || lines.some((p) => p.qty > p.stock)) return;
+    if (!count || lines.some((p) => p.qty > available(p)) || total <= 0)
+      return say("Revisa existencias y descuento.");
+    const form = new FormData(e.target),
+      { client, users: updated } = identify(db, form.get("client"));
     const otherKey = pos ? "cart" : "pos";
     const remaining = { ...db[otherKey] };
     for (const p of lines)
@@ -119,8 +151,11 @@ export default function Demo({ route, children }) {
       lines,
       total,
       date: new Date().toISOString(),
-      name: pos ? "Mostrador" : user.name,
-      customer: pos ? null : user.id,
+      name: pos ? client?.name || "Mostrador" : user.name,
+      customer: pos ? client?.id || null : user.id,
+      channel: pos ? "Mostrador" : "Tienda",
+      method: pos ? form.get("method") : "Mercado Pago",
+      discount: pos ? discount : 0,
       address: pos ? "" : new FormData(e.target).get("address").trim(),
       seller: pos
         ? user?.role === "Vendedor"
@@ -130,17 +165,23 @@ export default function Demo({ route, children }) {
       stage: pos ? 2 : 0,
     };
     if (
-      save({
-        products: products.map((p) => ({
-          ...p,
-          stock: p.stock - (cart[p.id] || 0),
-        })),
-        orders: [order, ...orders],
-        [cartKey]: {},
-        [otherKey]: remaining,
-      })
-    )
+      save(
+        {
+          products: products.map((p) => ({
+            ...p,
+            stock: p.stock - (cart[p.id] || 0),
+          })),
+          users: updated,
+          orders: [order, ...orders],
+          [cartKey]: {},
+          [otherKey]: remaining,
+        },
+        "Venta " + order.id,
+      )
+    ) {
+      setDiscount(0);
       open("receipt", order);
+    }
   }
   function edit(e) {
     e.preventDefault();
@@ -176,6 +217,8 @@ export default function Demo({ route, children }) {
       );
     if (view === "products") {
       row.single = single;
+      row.reserved = selected?.reserved || 0;
+      if (row.reserved) return say("Cierra el apartado antes de editar.");
       if (single) row.stock = selected?.stock ?? 1;
       {
         if (
@@ -190,9 +233,18 @@ export default function Demo({ route, children }) {
         )
           return say("Esa pieza ya se vendió.");
       }
-      for (const field of ["price", "weight", "stock"])
+      for (const field of [
+        "price",
+        "weight",
+        "stock",
+        "karat",
+        "net",
+        "purchase",
+        "labor",
+      ])
         row[field] = Number(row[field]);
-      if (Math.max(db.cart[row.id] || 0, db.pos[row.id] || 0) > row.stock)
+      if (row.net > row.weight) return say("El peso neto supera al bruto.");
+      if (Math.max(db.cart[row.id] || 0, db.pos[row.id] || 0) > available(row))
         return say(
           "Retira primero las piezas del carrito o del punto de venta.",
         );
@@ -203,14 +255,17 @@ export default function Demo({ route, children }) {
         : [...items, row],
     };
     if (view === "users" && (shop || pos)) changes.current = row.id;
-    if (save(changes)) {
+    if (save(changes, row.reason || "Alta")) {
       if (shop || pos) show(count ? "cart" : "account");
       else close();
-      say("");
+      say("Registro guardado");
     }
   }
   function remove(group, item) {
     if (item.role === "Cliente") return;
+    if (item.single && !item.stock)
+      return say("Una pieza vendida conserva su historial.");
+    if (item.reserved) return say("Hay apartados activos.");
     if (group === "products" && (db.cart[item.id] || db.pos[item.id]))
       return say("Retira la pieza del carrito o del punto de venta.");
     if (confirm("¿Eliminar " + item.name + "?")) {
@@ -222,7 +277,9 @@ export default function Demo({ route, children }) {
   }
   const visibleOrders =
     shop || pos
-      ? orders.filter((o) => (pos ? !o.customer : o.customer === user?.id))
+      ? orders.filter((o) =>
+          pos ? o.channel === "Mostrador" : o.customer === user?.id,
+        )
       : orders;
   function tickets(list) {
     return list.length ? (
@@ -267,23 +324,96 @@ export default function Demo({ route, children }) {
   }
   const group = route === "inventario" ? "products" : "users";
   const now = ready ? new Date() : null;
-  const sales = (length) =>
-    orders.reduce(
-      (sum, o) =>
-        sum +
-        (new Date(o.date).toLocaleDateString("sv-SE").slice(0, length) ===
-        now.toLocaleDateString("sv-SE").slice(0, length)
-          ? o.total
-          : 0),
-      0,
-    );
+  const matched = products.filter(
+    (p) =>
+      (filter === "Todas" || p.category === filter) &&
+      (!filters.k || p.karat === +filters.k) &&
+      (!filters.state || status(p) === filters.state) &&
+      (!filters.price || p.price <= +filters.price) &&
+      (!filters.weight || p.weight <= +filters.weight) &&
+      [p.name, p.lot, p.category]
+        .join(" ")
+        .toLowerCase()
+        .includes((filters.q || "").trim().toLowerCase()),
+  );
+  const tools = (
+    <div
+      className="tools"
+      onChange={(e) => search({ ...filters, [e.target.name]: e.target.value })}
+    >
+      <input
+        name="q"
+        aria-label="Buscar"
+        placeholder="Nombre o SKU"
+        defaultValue={filters.q}
+      />
+      <select name="k" aria-label="Quilataje" defaultValue={filters.k}>
+        <option value="">Quilataje</option>
+        {[10, 14, 18, 22, 24].map((n) => (
+          <option value={n} key={n}>
+            {n}K
+          </option>
+        ))}
+      </select>
+      <select
+        name="state"
+        aria-label="Disponibilidad"
+        defaultValue={filters.state}
+      >
+        <option value="">Disponibilidad</option>
+        {[
+          "Disponible",
+          "Apartado",
+          "Bajo pedido",
+          "En reparación",
+          "Agotado",
+          "Vendido",
+        ].map((n) => (
+          <option key={n}>{n}</option>
+        ))}
+      </select>
+      <input
+        name="price"
+        type="number"
+        min="0"
+        aria-label="Precio máximo"
+        placeholder={"Máximo " + s.currency}
+      />
+      <input
+        name="weight"
+        type="number"
+        step=".01"
+        min="0"
+        aria-label="Peso máximo"
+        placeholder="Máximo en g"
+      />
+      <button
+        onClick={(e) => {
+          for (const el of e.target.parentNode.querySelectorAll("input,select"))
+            el.value = "";
+          search({});
+          setFilter("Todas");
+        }}
+      >
+        Limpiar
+      </button>
+    </div>
+  );
+  const ops = { db, save, say, close, now };
   return (
-    <>
+    <div style={{ "--gold": s.accent }} className="app">
+      <div className="demoBar">
+        <button onClick={() => open("guide")}>Demo / Recorrido</button>
+        <Link href="/tienda">Tienda</Link>
+        <Link href="/admin/dashboard">Panel</Link>
+        <Link href="/vendedor/pos">Punto de venta</Link>
+      </div>
+      {!ready && <progress aria-label="Cargando demostración" />}
       <header>
         <nav>
           <Link className="brand" href="/">
             <BrandMark className="seal" />
-            Oro Lozano
+            {s.brand}
           </Link>
           <div className="actions">
             {shop ? (
@@ -319,7 +449,11 @@ export default function Demo({ route, children }) {
       </header>
       <main inert={!ready}>
         {home && (
-          <Showcase products={products} onSelect={(p) => open("detail", p)} />
+          <Showcase
+            currency={s.currency}
+            products={products.filter(available)}
+            onSelect={(p) => open("detail", p)}
+          />
         )}
         {children ||
           (route === "cuenta" ? (
@@ -355,7 +489,9 @@ export default function Demo({ route, children }) {
               ))}
               {count ? (
                 <>
-                  <h2>{money(total)} MXN</h2>
+                  <h2>
+                    {money(total)} {s.currency}
+                  </h2>
                   <button className="primary" onClick={() => open("cart")}>
                     Revisar y pagar
                   </button>
@@ -380,56 +516,60 @@ export default function Demo({ route, children }) {
                   value={filter}
                   onChange={(e) => setFilter(e.target.value)}
                 >
-                  {["Todas", ...Object.keys(photos)].map((f) => (
+                  {[
+                    "Todas",
+                    ...new Set([
+                      ...list(s.categories),
+                      ...products.map((p) => p.category),
+                    ]),
+                  ].map((f) => (
                     <option key={f} value={f}>
                       {f === "Todas" ? "Todas las piezas" : f}
                     </option>
                   ))}
                 </select>
               </div>
+              {pos && <Cash {...ops} />}
+              {tools}
               <div className="grid">
-                {products
-                  .filter((p) => filter === "Todas" || p.photo === filter)
-                  .map((p) => (
-                    <article key={p.id}>
-                      <button
-                        className="piece"
-                        onClick={() => open("detail", p)}
-                      >
-                        <Image
-                          src={photos[p.photo]}
-                          width={600}
-                          height={500}
-                          alt={p.name}
-                          unoptimized
-                        />
-                        <span>{p.name}</span>
-                      </button>
-                      <div className="row">
-                        <div>
-                          {money(p.price)} MXN
-                          <small>
-                            {p.weight} g {p.single && " / Pieza única"}{" "}
-                            {pos && "/ " + p.stock + " disponibles"}
-                          </small>
-                        </div>
-                        <button
-                          disabled={p.stock <= (cart[p.id] || 0)}
-                          onClick={() => adjust(p, 1)}
-                        >
-                          {!p.stock
-                            ? "Agotado"
-                            : p.stock === cart[p.id]
-                              ? "En bolsa"
-                              : "Agregar"}
-                        </button>
+                {matched.map((p) => (
+                  <article key={p.id}>
+                    <button className="piece" onClick={() => open("detail", p)}>
+                      <Image
+                        src={photos[p.photo]}
+                        width={600}
+                        height={500}
+                        alt={p.name}
+                        unoptimized
+                      />
+                      <span>{p.name}</span>
+                    </button>
+                    <div className="row">
+                      <div>
+                        {money(p.price)} {s.currency}
+                        <small>
+                          {p.weight} g {p.single && " / Pieza única"} {p.karat}K
+                          / {p.lot}{" "}
+                          {pos && "/ " + available(p) + " disponibles"}
+                        </small>
                       </div>
-                    </article>
-                  ))}
+                      <button
+                        disabled={available(p) <= (cart[p.id] || 0)}
+                        onClick={() => adjust(p, 1)}
+                      >
+                        {!available(p)
+                          ? status(p)
+                          : p.stock === cart[p.id]
+                            ? "En bolsa"
+                            : "Agregar"}
+                      </button>
+                    </div>
+                  </article>
+                ))}
               </div>
-              {!products.some(
-                (p) => filter === "Todas" || p.photo === filter,
-              ) && <p>Sin piezas en esta selección.</p>}
+              {!matched.length && (
+                <p>Sin resultados. Prueba quitar un filtro.</p>
+              )}
               {pos && (
                 <>
                   <h2>Ventas de mostrador</h2>
@@ -451,30 +591,23 @@ export default function Demo({ route, children }) {
                 ))}
               </nav>
               <h1>{links[route]}</h1>
-              {route === "dashboard" && (
+              {route === "dashboard" && now && (
                 <>
-                  <div className="grid">
-                    {[
-                      ["Ventas de hoy", 10],
-                      ["Este mes", 7],
-                      ["Este año", 4],
-                    ].map(([label, n]) => (
-                      <div className="metric" key={label}>
-                        {label}
-                        <h2>{money(sales(n))}</h2>
-                      </div>
-                    ))}
-                  </div>
-                  <p>
-                    Lotes registrados:{" "}
-                    {products.filter((p) => !p.single).length}. Piezas únicas
-                    disponibles:{" "}
-                    {products.filter((p) => p.single && p.stock).length}.
-                    Existencias totales:{" "}
-                    {products.reduce((sum, p) => sum + p.stock, 0)}.
-                  </p>
-                  <h2>Últimos pedidos</h2>
+                  <Dashboard db={db} date={now} />
+                  <h2>Actividad reciente</h2>
                   {tickets(orders.slice(0, 5))}
+                  <Movements db={db} />
+                </>
+              )}
+              {route === "apartados" && now && <Holds {...ops} />}
+              {route === "oro" && ready && <Gold {...ops} />}
+              {route === "configuracion" && ready && <Settings {...ops} />}
+              {route === "clientes" && <Directory {...ops} />}
+              {route === "inventario" && (
+                <>
+                  {tools}
+                  <Movements db={db} />
+                  {!matched.length && <p>Sin piezas con estos filtros.</p>}
                 </>
               )}
               {route === "ticket" && tickets(orders)}
@@ -494,7 +627,7 @@ export default function Demo({ route, children }) {
                       Nueva pieza
                     </button>
                   )}
-                  {(group === "users" ? staff : products).map((i) => (
+                  {(group === "users" ? staff : matched).map((i) => (
                     <div className="row" key={i.id}>
                       <div>
                         <strong>{i.name}</strong>
@@ -508,16 +641,26 @@ export default function Demo({ route, children }) {
                         </small>
                       </div>
                       <span>
-                        {i.role ||
-                          money(i.price) +
-                            " / " +
-                            (i.single
-                              ? i.stock
-                                ? "Disponible"
-                                : "Vendida"
-                              : i.stock + " disponibles")}
+                        {i.role || (
+                          <>
+                            {money(i.price)} / {status(i)} ({available(i)})
+                            <small>
+                              {i.branch} / {i.karat}K / Costo {money(cost(i))} /
+                              Margen {round(100 * (1 - cost(i) / i.price))}% /
+                              Reservas {i.reserved}
+                            </small>
+                          </>
+                        )}
                       </span>
-                      <button onClick={() => open(group, i)}>Editar</button>
+                      <button
+                        onClick={() =>
+                          i.reserved
+                            ? say("Cierra primero el apartado.")
+                            : open(group, i)
+                        }
+                      >
+                        Editar
+                      </button>
                       <button onClick={() => remove(group, i)}>Eliminar</button>
                     </div>
                   ))}
@@ -557,30 +700,64 @@ export default function Demo({ route, children }) {
             <Link href="/carrito">Mi bolsa</Link>
           </nav>
         )}
-        <span>Demo local en MXN. Sin cobros reales.</span>
+        <span>Demo local en {s.currency}. Sin cobros ni envíos.</span>
         <details>
-          <summary>Equipo Oro Lozano</summary>
-          <Link href="/admin/dashboard">Administración</Link>
-          <Link href="/vendedor/pos">Punto de venta</Link>
+          <summary>Contacto, garantía y preguntas frecuentes</summary>
+          <p>{s.contact}</p>
+          <p>{s.policy}</p>
+          <strong>¿Cómo sigo mi pedido?</strong>
+          <p>Abre Mi cuenta en este navegador.</p>
+          <strong>¿Cómo cuido mi joya?</strong>
+          <p>Consulta la guía de compra y cuidado.</p>
         </details>
-        {home && (
-          <button
-            onClick={() => {
-              if (
-                confirm("¿Restablecer los datos de la demo en este navegador?")
-              ) {
-                save(initial);
-                setFilter("Todas");
-              }
-            }}
-          >
-            Reiniciar demo
-          </button>
-        )}
+        <button onClick={reset}>Reiniciar demo</button>
       </footer>
-      {!view && notice && <p role="alert">{notice}</p>}
+      {!view && notice && (
+        <div role="alert" className="toast">
+          {notice} <button onClick={() => say("")}>Cerrar</button>
+        </div>
+      )}
       {view && (
         <Modal close={close}>
+          {view === "guide" && (
+            <>
+              <h2>Recorrido de venta</h2>
+              <p>
+                Perfiles de prueba y datos ficticios. Sin cobros, facturación ni
+                envíos reales.
+              </p>
+              <ol>
+                {[
+                  ["/tienda", "Explora la colección y abre una ficha"],
+                  ["/vendedor/pos", "Vende en mostrador"],
+                  ["/admin/ticket", "Consulta el pedido"],
+                  ["/admin/inventario", "Comprueba el inventario"],
+                  ["/admin/dashboard", "Revisa ventas y utilidad"],
+                  ["/admin/apartados", "Reserva una pieza"],
+                  ["/admin/oro", "Calcula el valor del metal"],
+                  ["/admin/configuracion", "Personaliza la tienda"],
+                ].map(([url, text], i) => (
+                  <li key={url}>
+                    <Link href={url}>
+                      {i + 1}. {text}
+                    </Link>
+                  </li>
+                ))}
+              </ol>
+              <p>
+                Futuro: CFDI 4.0, prevención de lavado de dinero e integraciones
+                bancarias.
+              </p>
+              <button onClick={reset}>Restaurar datos</button>
+            </>
+          )}
+          {view === "hold" && (
+            <>
+              <h2>Apartar {selected.name}</h2>
+              <p>Simulación con clientes ficticios.</p>
+              <Holds {...ops} selected={selected} />
+            </>
+          )}
           {view === "account" && (
             <>
               <h2>Cuenta de prueba</h2>
@@ -637,14 +814,53 @@ export default function Demo({ route, children }) {
               />
               <p>
                 {selected.single && "Pieza única " + selected.lot + " / "}
-                {selected.weight} g / {money(selected.price)} MXN
+                {selected.weight} g / {money(selected.price)} {s.currency}
               </p>
+              <p>
+                SKU {selected.lot} / {status(selected)}
+                <br />
+                {selected.metal} {selected.karat}K / Pureza{" "}
+                {round((selected.karat / 24) * 100)}%<br />
+                Metal neto {selected.net} g / {selected.size}
+                <br />
+                {selected.branch} / {available(selected)} disponibles
+              </p>
+              {s.holds && !!available(selected) && (
+                <button onClick={() => open("hold", selected)}>Apartar</button>
+              )}
+              {s.quotes && (
+                <button
+                  onClick={() => {
+                    if (
+                      save({
+                        quotes: [
+                          {
+                            id: crypto.randomUUID(),
+                            name:
+                              user?.role === "Cliente"
+                                ? user.name
+                                : "Visitante demo",
+                            item: selected.name,
+                            price: selected.price,
+                          },
+                          ...db.quotes,
+                        ],
+                      })
+                    )
+                      say(
+                        "Solicitud registrada en Clientes. No se envió ningún mensaje.",
+                      );
+                  }}
+                >
+                  Solicitar cotización
+                </button>
+              )}
               <button
                 className="primary"
-                disabled={selected.stock <= (cart[selected.id] || 0)}
+                disabled={available(selected) <= (cart[selected.id] || 0)}
                 onClick={() => adjust(selected, 1)}
               >
-                {selected.stock ? "Agregar" : "Agotado"}
+                {available(selected) ? "Agregar" : status(selected)}
               </button>
               <button
                 onClick={async () => {
@@ -653,7 +869,11 @@ export default function Demo({ route, children }) {
                       selected.name +
                         " por " +
                         money(selected.price) +
-                        " MXN en Oro Lozano. " +
+                        " " +
+                        s.currency +
+                        " en " +
+                        s.brand +
+                        ". " +
                         location.origin,
                     );
                     say("Texto copiado para Facebook o Instagram.");
@@ -696,13 +916,47 @@ export default function Demo({ route, children }) {
               ))}
               {count > 0 && (
                 <>
-                  <h3>Total {money(total)} MXN</h3>
+                  {pos && (
+                    <>
+                      <p>Subtotal {money(subtotal)}</p>
+                      <label>
+                        Descuento (%)
+                        <input
+                          type="number"
+                          min="0"
+                          max="99"
+                          value={discount}
+                          onChange={(e) =>
+                            setDiscount(
+                              Math.min(99, Math.max(0, +e.target.value)),
+                            )
+                          }
+                        />
+                      </label>
+                    </>
+                  )}
+                  <h3>
+                    Total {money(total)} {s.currency}
+                  </h3>
                   {shop && user?.role !== "Cliente" ? (
                     <button className="primary" onClick={() => open("account")}>
                       Entrar como cliente
                     </button>
                   ) : (
                     <form onSubmit={checkout}>
+                      {pos && (
+                        <>
+                          <Customer db={db} optional />
+                          <label>
+                            Pago simulado
+                            <select name="method">
+                              {list(s.methods).map((m) => (
+                                <option key={m}>{m}</option>
+                              ))}
+                            </select>
+                          </label>
+                        </>
+                      )}
                       {shop && (
                         <>
                           <p>Pedido de {user.name}</p>
@@ -710,8 +964,7 @@ export default function Demo({ route, children }) {
                             Dirección ficticia de entrega
                             <input
                               name="address"
-                              required
-                              pattern=".*\S.*"
+                              readOnly
                               defaultValue="Calle Ejemplo 10, CDMX"
                             />
                           </label>
@@ -747,8 +1000,14 @@ export default function Demo({ route, children }) {
                   <span>{money(p.price * p.qty)}</span>
                 </div>
               ))}
-              <h3>Total {money(selected.total)} MXN</h3>
-              <p>Oro Lozano / Demostración sin valor fiscal</p>
+              <h3>
+                Total {money(selected.total)} {s.currency}
+              </h3>
+              <p>
+                {selected.channel} / {selected.method} / Descuento{" "}
+                {selected.discount || 0}%
+              </p>
+              <p>{s.brand} / Demostración sin valor fiscal</p>
               <button className="primary" onClick={() => window.print()}>
                 Imprimir ticket
               </button>
@@ -772,7 +1031,10 @@ export default function Demo({ route, children }) {
                   name="name"
                   required
                   maxLength={55}
-                  defaultValue={selected?.name}
+                  defaultValue={
+                    selected?.name ||
+                    (shop ? "Cliente demo " + (users.length + 1) : "")
+                  }
                 />
               </label>
               {view === "products" ? (
@@ -795,9 +1057,10 @@ export default function Demo({ route, children }) {
                       ))}
                     </select>
                   </label>
+                  <ProductFields db={db} p={selected} />
                   {[
-                    ["price", "Precio en MXN"],
-                    ["weight", "Gramos por pieza"],
+                    ["price", "Precio en " + s.currency],
+                    ["weight", "Peso bruto en gramos"],
                     ...(single ? [] : [["stock", "Piezas disponibles"]]),
                   ].map(([field, title]) => (
                     <label key={field}>
@@ -817,12 +1080,17 @@ export default function Demo({ route, children }) {
               ) : (
                 <>
                   <label>
-                    Correo de prueba
+                    Correo ficticio (@example.com)
                     <input
                       name="email"
                       type="email"
                       required
-                      defaultValue={selected?.email}
+                      pattern=".+@example[.]com"
+                      title="Usa un correo ficticio terminado en @example.com"
+                      defaultValue={
+                        selected?.email ||
+                        "perfil" + (users.length + 1) + "@example.com"
+                      }
                     />
                   </label>
                   {shop || pos ? (
@@ -848,6 +1116,6 @@ export default function Demo({ route, children }) {
           {notice && <p role="alert">{notice}</p>}
         </Modal>
       )}
-    </>
+    </div>
   );
 }

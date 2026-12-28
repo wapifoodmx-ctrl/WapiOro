@@ -3,7 +3,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { money, photos } from "./data";
 
-export default function Showcase({ products, onSelect }) {
+export default function Showcase({ products, onSelect, currency }) {
   const [index, setIndex] = useState(0);
   const available = products
     .filter((p) => p.stock)
@@ -48,7 +48,9 @@ export default function Showcase({ products, onSelect }) {
         <div className="featureControls">
           <button aria-live="polite" onClick={() => onSelect(item)}>
             {item.name}
-            <small>{money(item.price)} MXN</small>
+            <small>
+              {money(item.price)} {currency}
+            </small>
           </button>
           {available.length > 1 && (
             <div>

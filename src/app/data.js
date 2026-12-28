@@ -1,4 +1,5 @@
 export const photos = {
+  Dije: "/1599643478518-a784e5dc4c8f.jpg",
   Anillo: "/ring.jpg",
   Collar: "/1599643478518-a784e5dc4c8f.jpg",
   Pulsera: "/1602173574767-37ac01994b2a.jpg",

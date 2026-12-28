@@ -498,13 +498,13 @@ details a {
   .piece {
     overflow: hidden;
   }
-  .piece img,
+  .piece,
   .primary,
   .seal {
     transition: transform 0.45s ease;
   }
-  .piece:hover img {
-    transform: scale(1.04);
+  .piece:hover {
+    transform: translateY(-3px);
   }
   .primary:hover {
     transform: translateY(-2px);
@@ -615,5 +615,189 @@ details a {
     inset: 0 0 auto;
     height: calc(clamp(260px, 77vw, 420px) - 68px);
     z-index: 1;
+  }
+}
+
+.demoBar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(0.65rem, 3vw, 2.4rem);
+  background: var(--panel);
+  color: var(--muted);
+  border-bottom: 1px solid var(--line);
+}
+.demoBar :is(a, button) {
+  font-size: clamp(0.72rem, 1.2vw, 0.84rem);
+  padding-block: 0.52rem;
+}
+.tools,
+.metrics,
+.columns,
+.work,
+.pair {
+  display: grid;
+  gap: 1rem;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin-block: 1.6rem;
+}
+.tools {
+  grid-template-columns: 2fr repeat(4, minmax(0, 1fr)) auto;
+  gap: 0.6rem;
+}
+.tools > * {
+  min-width: 0;
+}
+.work,
+.pair {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: end;
+}
+.work {
+  max-width: 850px;
+  padding-block: 1.6rem;
+  border-block: 1px solid var(--line);
+}
+.work label,
+.work p,
+.pair label {
+  margin: 0;
+}
+.work input[type="checkbox"] {
+  display: inline;
+  width: auto;
+  accent-color: var(--gold);
+}
+.metrics {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1px;
+  background: var(--line);
+  border: 1px solid var(--line);
+}
+.metric {
+  color: var(--muted);
+  font-size: 0.92rem;
+  font-variant-numeric: tabular-nums;
+  padding: 1.3rem;
+}
+.metric strong {
+  display: block;
+  color: var(--text);
+  font: normal clamp(1.7rem, 2.5vw, 2.8rem) var(--display);
+  margin-top: 0.5rem;
+  overflow-wrap: anywhere;
+}
+.metric:first-child {
+  background: var(--gold);
+  color: var(--ink);
+}
+.metric:first-child strong {
+  color: inherit;
+}
+.columns {
+  gap: 2rem;
+}
+.columns h2 {
+  font-size: 1.8rem;
+}
+.columns .row {
+  font-size: 0.92rem;
+}
+.columns strong {
+  color: var(--gold);
+}
+main details {
+  padding: 1rem 0;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 1rem;
+}
+summary,
+dialog li a {
+  color: var(--gold);
+}
+dialog li {
+  padding: 0.55rem 0;
+  border-bottom: 1px solid var(--line);
+}
+.toast {
+  position: fixed;
+  inset: auto 5% 1rem auto;
+  max-width: 90%;
+  background: var(--panel);
+  border: 1px solid var(--gold);
+  padding: 0.4rem 1.4rem;
+  z-index: 5;
+}
+.toast button {
+  margin-left: 0.8rem;
+}
+.tabs {
+  gap: 1.2rem;
+  row-gap: 0.7rem;
+}
+.tabs a {
+  font-size: 0.93rem;
+}
+.tabs [aria-current] {
+  text-decoration-thickness: 2px;
+  text-underline-offset: 8px;
+}
+dialog [role="alert"] {
+  position: sticky;
+  bottom: 0;
+  background: var(--ink);
+  padding: 1rem;
+  color: var(--gold);
+}
+progress {
+  display: block;
+  width: 100%;
+  height: 3px;
+  accent-color: var(--gold);
+}
+@media (max-width: 960px) {
+  .metrics,
+  .tools {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .columns {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+}
+@media (max-width: 620px) {
+  .work {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .metric {
+    padding: 0.9rem;
+    font-size: 0.82rem;
+  }
+  .metric strong {
+    font-size: 1.42rem;
+  }
+  .tools input,
+  .tools select {
+    padding: 0.65rem 0.4rem;
+    font-size: 0.89rem;
+  }
+  .tabs {
+    gap: 0.8rem;
+  }
+  .tabs a {
+    font-size: 0.87rem;
+  }
+  main .row > span {
+    max-width: 100%;
+  }
+  header .brand {
+    max-width: 48%;
+    overflow-wrap: anywhere;
+  }
+}
+@media print {
+  .demoBar,
+  .toast {
+    display: none;
   }
 }
